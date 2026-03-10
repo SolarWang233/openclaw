@@ -57,11 +57,17 @@ vi.mock("node:net", () => ({
   getDefaultAutoSelectFamily,
 }));
 
+import * as proxyEnv from "./proxy-env.js";
 import {
   DEFAULT_UNDICI_STREAM_TIMEOUT_MS,
+  ensureGlobalUndiciEnvProxyDispatcher,
   ensureGlobalUndiciStreamTimeouts,
   resetGlobalUndiciStreamTimeoutsForTests,
 } from "./undici-global-dispatcher.js";
+
+vi.mock("./proxy-env.js", () => ({
+  hasProxyEnvConfigured: vi.fn(),
+}));
 
 describe("ensureGlobalUndiciStreamTimeouts", () => {
   beforeEach(() => {
@@ -69,6 +75,30 @@ describe("ensureGlobalUndiciStreamTimeouts", () => {
     resetGlobalUndiciStreamTimeoutsForTests();
     setCurrentDispatcher(new Agent());
     getDefaultAutoSelectFamily.mockReturnValue(undefined);
+    vi.mocked(proxyEnv.hasProxyEnvConfigured).mockReturnValue(false);
+  });
+
+  it("switches to EnvHttpProxyAgent when env proxy is configured", () => {
+    vi.mocked(proxyEnv.hasProxyEnvConfigured).mockReturnValue(true);
+    getDefaultAutoSelectFamily.mockReturnValue(true);
+
+    ensureGlobalUndiciEnvProxyDispatcher();
+
+    expect(setGlobalDispatcher).toHaveBeenCalledTimes(1);
+    const next = getCurrentDispatcher() as { options?: Record<string, unknown> };
+    expect(next).toBeInstanceOf(EnvHttpProxyAgent);
+    expect(next.options?.bodyTimeout).toBe(DEFAULT_UNDICI_STREAM_TIMEOUT_MS);
+    expect(next.options?.headersTimeout).toBe(DEFAULT_UNDICI_STREAM_TIMEOUT_MS);
+    expect(next.options?.connect).toEqual({
+      autoSelectFamily: true,
+      autoSelectFamilyAttemptTimeout: 300,
+    });
+  });
+
+  it("does nothing when env proxy is not configured", () => {
+    ensureGlobalUndiciEnvProxyDispatcher();
+
+    expect(setGlobalDispatcher).not.toHaveBeenCalled();
   });
 
   it("replaces default Agent dispatcher with extended stream timeouts", () => {

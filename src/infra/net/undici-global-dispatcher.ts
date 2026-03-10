@@ -1,5 +1,6 @@
 import * as net from "node:net";
 import { Agent, EnvHttpProxyAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
+import { hasProxyEnvConfigured } from "./proxy-env.js";
 
 export const DEFAULT_UNDICI_STREAM_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -59,10 +60,75 @@ function resolveDispatcherKey(params: {
   return `${params.kind}:${params.timeoutMs}:${autoSelectToken}`;
 }
 
+function resolveTimeoutMs(timeoutMsRaw: number | undefined): number | null {
+  const value = timeoutMsRaw ?? DEFAULT_UNDICI_STREAM_TIMEOUT_MS;
+  if (!Number.isFinite(value)) {
+    return null;
+  }
+  return Math.max(1, Math.floor(value));
+}
+
+function applyGlobalDispatcher(params: {
+  kind: DispatcherKind;
+  timeoutMs: number;
+  autoSelectFamily: boolean | undefined;
+}): boolean {
+  const connect = resolveConnectOptions(params.autoSelectFamily);
+  try {
+    if (params.kind === "env-proxy") {
+      const proxyOptions = {
+        bodyTimeout: params.timeoutMs,
+        headersTimeout: params.timeoutMs,
+        ...(connect ? { connect } : {}),
+      } as ConstructorParameters<typeof EnvHttpProxyAgent>[0];
+      setGlobalDispatcher(new EnvHttpProxyAgent(proxyOptions));
+    } else {
+      setGlobalDispatcher(
+        new Agent({
+          bodyTimeout: params.timeoutMs,
+          headersTimeout: params.timeoutMs,
+          ...(connect ? { connect } : {}),
+        }),
+      );
+    }
+    lastAppliedDispatcherKey = resolveDispatcherKey(params);
+    return true;
+  } catch {
+    // Best-effort hardening only.
+    return false;
+  }
+}
+
+export function ensureGlobalUndiciEnvProxyDispatcher(opts?: { timeoutMs?: number }): void {
+  if (!hasProxyEnvConfigured()) {
+    return;
+  }
+
+  const timeoutMs = resolveTimeoutMs(opts?.timeoutMs);
+  if (timeoutMs === null) {
+    return;
+  }
+
+  const autoSelectFamily = resolveAutoSelectFamily();
+  const nextKey = resolveDispatcherKey({
+    kind: "env-proxy",
+    timeoutMs,
+    autoSelectFamily,
+  });
+  if (lastAppliedDispatcherKey === nextKey) {
+    return;
+  }
+
+  applyGlobalDispatcher({
+    kind: "env-proxy",
+    timeoutMs,
+    autoSelectFamily,
+  });
+}
+
 export function ensureGlobalUndiciStreamTimeouts(opts?: { timeoutMs?: number }): void {
-  const timeoutMsRaw = opts?.timeoutMs ?? DEFAULT_UNDICI_STREAM_TIMEOUT_MS;
-  const timeoutMs = Math.max(1, Math.floor(timeoutMsRaw));
-  if (!Number.isFinite(timeoutMsRaw)) {
+  const timeoutMs = resolveTimeoutMs(opts?.timeoutMs);
+  if (timeoutMs === null) {
     return;
   }
 
@@ -84,28 +150,7 @@ export function ensureGlobalUndiciStreamTimeouts(opts?: { timeoutMs?: number }):
     return;
   }
 
-  const connect = resolveConnectOptions(autoSelectFamily);
-  try {
-    if (kind === "env-proxy") {
-      const proxyOptions = {
-        bodyTimeout: timeoutMs,
-        headersTimeout: timeoutMs,
-        ...(connect ? { connect } : {}),
-      } as ConstructorParameters<typeof EnvHttpProxyAgent>[0];
-      setGlobalDispatcher(new EnvHttpProxyAgent(proxyOptions));
-    } else {
-      setGlobalDispatcher(
-        new Agent({
-          bodyTimeout: timeoutMs,
-          headersTimeout: timeoutMs,
-          ...(connect ? { connect } : {}),
-        }),
-      );
-    }
-    lastAppliedDispatcherKey = nextKey;
-  } catch {
-    // Best-effort hardening only.
-  }
+  applyGlobalDispatcher({ kind, timeoutMs, autoSelectFamily });
 }
 
 export function resetGlobalUndiciStreamTimeoutsForTests(): void {

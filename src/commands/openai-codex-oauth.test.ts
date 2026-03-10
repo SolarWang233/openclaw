@@ -7,9 +7,10 @@ const mocks = vi.hoisted(() => ({
   createVpsAwareOAuthHandlers: vi.fn(),
   runOpenAIOAuthTlsPreflight: vi.fn(),
   formatOpenAIOAuthTlsPreflightFix: vi.fn(),
+  ensureGlobalUndiciEnvProxyDispatcher: vi.fn(),
 }));
 
-vi.mock("@mariozechner/pi-ai", () => ({
+vi.mock("@mariozechner/pi-ai/oauth", () => ({
   loginOpenAICodex: mocks.loginOpenAICodex,
 }));
 
@@ -20,6 +21,10 @@ vi.mock("./oauth-flow.js", () => ({
 vi.mock("./oauth-tls-preflight.js", () => ({
   runOpenAIOAuthTlsPreflight: mocks.runOpenAIOAuthTlsPreflight,
   formatOpenAIOAuthTlsPreflightFix: mocks.formatOpenAIOAuthTlsPreflightFix,
+}));
+
+vi.mock("../infra/net/undici-global-dispatcher.js", () => ({
+  ensureGlobalUndiciEnvProxyDispatcher: mocks.ensureGlobalUndiciEnvProxyDispatcher,
 }));
 
 import { loginOpenAICodexOAuth } from "./openai-codex-oauth.js";
@@ -73,13 +78,19 @@ describe("loginOpenAICodexOAuth", () => {
     mocks.createVpsAwareOAuthHandlers.mockReturnValue({
       onAuth: vi.fn(),
       onPrompt: vi.fn(),
+      onManualCodeInput: vi.fn(),
     });
     mocks.loginOpenAICodex.mockResolvedValue(creds);
 
     const { result, spin, runtime } = await runCodexOAuth({ isRemote: false });
 
     expect(result).toEqual(creds);
-    expect(mocks.loginOpenAICodex).toHaveBeenCalledOnce();
+    expect(mocks.ensureGlobalUndiciEnvProxyDispatcher).toHaveBeenCalledOnce();
+    expect(mocks.loginOpenAICodex).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onManualCodeInput: expect.any(Function),
+      }),
+    );
     expect(spin.stop).toHaveBeenCalledWith("OpenAI OAuth complete");
     expect(runtime.error).not.toHaveBeenCalled();
   });
@@ -96,6 +107,7 @@ describe("loginOpenAICodexOAuth", () => {
     mocks.createVpsAwareOAuthHandlers.mockReturnValue({
       onAuth: onAuthSpy,
       onPrompt: vi.fn(),
+      onManualCodeInput: vi.fn(),
     });
     mocks.loginOpenAICodex.mockImplementation(
       async (opts: { onAuth: (event: { url: string }) => Promise<void> }) => {
@@ -119,6 +131,7 @@ describe("loginOpenAICodexOAuth", () => {
     mocks.createVpsAwareOAuthHandlers.mockReturnValue({
       onAuth: vi.fn(),
       onPrompt: vi.fn(),
+      onManualCodeInput: vi.fn(),
     });
     mocks.loginOpenAICodex.mockRejectedValue(new Error("oauth failed"));
 
@@ -157,6 +170,7 @@ describe("loginOpenAICodexOAuth", () => {
     mocks.createVpsAwareOAuthHandlers.mockReturnValue({
       onAuth: vi.fn(),
       onPrompt: vi.fn(),
+      onManualCodeInput: vi.fn(),
     });
     mocks.loginOpenAICodex.mockResolvedValue(creds);
 

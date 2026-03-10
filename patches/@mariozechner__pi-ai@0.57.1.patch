@@ -1,0 +1,58 @@
+diff --git a/dist/utils/oauth/openai-codex.js b/dist/utils/oauth/openai-codex.js
+index 9df96a5c0c1b5cd2a6a1e841dcada1722fd86b77..f01bef9b78717d9d376c621a8d48b6f3d88b2b0a 100644
+--- a/dist/utils/oauth/openai-codex.js
++++ b/dist/utils/oauth/openai-codex.js
+@@ -22,6 +22,7 @@ const TOKEN_URL = "https://auth.openai.com/oauth/token";
+ const REDIRECT_URI = "http://localhost:1455/auth/callback";
+ const SCOPE = "openid profile email offline_access";
+ const JWT_CLAIM_PATH = "https://api.openai.com/auth";
++const OAUTH_FETCH_TIMEOUT_MS = 15000;
+ const SUCCESS_HTML = `<!doctype html>
+ <html lang="en">
+ <head>
+@@ -79,8 +80,35 @@ function decodeJwt(token) {
+         return null;
+     }
+ }
++function hasProxyEnv() {
++    return Boolean(process.env.HTTPS_PROXY ||
++        process.env.HTTP_PROXY ||
++        process.env.ALL_PROXY ||
++        process.env.https_proxy ||
++        process.env.http_proxy ||
++        process.env.all_proxy);
++}
++async function fetchOpenAICodex(url, init) {
++    const nextInit = {
++        ...init,
++        signal: init?.signal ?? AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
++    };
++    if (hasProxyEnv()) {
++        try {
++            const { EnvHttpProxyAgent, fetch: undiciFetch } = await import("undici");
++            return await undiciFetch(url, {
++                ...nextInit,
++                dispatcher: new EnvHttpProxyAgent(),
++            });
++        }
++        catch (error) {
++            console.warn("[openai-codex] Env proxy detected but proxy dispatcher setup failed; falling back to direct fetch.", error);
++        }
++    }
++    return await fetch(url, nextInit);
++}
+ async function exchangeAuthorizationCode(code, verifier, redirectUri = REDIRECT_URI) {
+-    const response = await fetch(TOKEN_URL, {
++    const response = await fetchOpenAICodex(TOKEN_URL, {
+         method: "POST",
+         headers: { "Content-Type": "application/x-www-form-urlencoded" },
+         body: new URLSearchParams({
+@@ -110,7 +138,7 @@ async function exchangeAuthorizationCode(code, verifier, redirectUri = REDIRECT_
+ }
+ async function refreshAccessToken(refreshToken) {
+     try {
+-        const response = await fetch(TOKEN_URL, {
++        const response = await fetchOpenAICodex(TOKEN_URL, {
+             method: "POST",
+             headers: { "Content-Type": "application/x-www-form-urlencoded" },
+             body: new URLSearchParams({
